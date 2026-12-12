@@ -169,6 +169,7 @@ const visibleCompras = computed(() => {
         compra.metodoPago,
         compra.estadoCompra,
         compra.promocionAguinaldo ? "promo aguinaldo" : "",
+        compra.promocionNavidad ? "promo navidad" : "",
         persona.nombres,
         persona.apellidos,
         persona.documento,
@@ -220,9 +221,20 @@ const saleSubtotal = computed(() =>
   ventaItems.value.reduce((sum, item) => sum + Number(item.precio || 0) * Number(item.cantidad || 0), 0)
 );
 
-const productosVisibles = computed(() =>
-  ventaPromoMode.value ? filteredProducts.value : filteredProducts.value.slice(0, 8)
+const productosVisibles = computed(() => {
+  if (ventaPromoMode.value && !esEdicionAguinaldo.value) {
+    return filteredProducts.value.filter(esProductoElegiblePromoNavidad);
+  }
+  if (ventaPromoMode.value) {
+    return filteredProducts.value;
+  }
+  return filteredProducts.value.slice(0, 8);
+});
+
+const totalUnidadesVenta = computed(() =>
+  ventaItems.value.reduce((sum, item) => sum + Number(item.cantidad || 0), 0)
 );
+const mostrarMensajeAguaVenta = computed(() => ventaPromoMode.value && !esEdicionAguinaldo.value && totalUnidadesVenta.value >= 4);
 
 const rawDiscountAmount = computed(() => Number(discountAmount.value || 0));
 const discountAmountNumber = computed(() => Math.max(0, rawDiscountAmount.value));
@@ -324,13 +336,51 @@ function isClubRoyaleProduct(producto) {
 }
 
 const PRECIO_PROMO_AGUINALDO = 120;
+const PRECIO_PROMO_NAVIDAD = 150;
+const PRECIO_MINIMO_PROMO_NAVIDAD = 150;
+const MENSAJE_PAQUETE_AGUA = "corresponde 1 paquete de agua vida young por favor";
 
-function promoAguinaldoPrecio(producto) {
-  return Math.min(Number(producto?.precio || 0), PRECIO_PROMO_AGUINALDO);
+function promoNavidadPrecio(producto) {
+  return Math.min(Number(producto?.precio || 0), PRECIO_PROMO_NAVIDAD);
+}
+
+function esProductoElegiblePromoNavidad(producto) {
+  return Number(producto?.precio || 0) > PRECIO_MINIMO_PROMO_NAVIDAD;
 }
 
 function esPromoAguinaldo(compra) {
   return Boolean(compra?.promocionAguinaldo);
+}
+
+function esPromoNavidad(compra) {
+  return Boolean(compra?.promocionNavidad) && !esPromoAguinaldo(compra);
+}
+
+const esEdicionAguinaldo = computed(() => esPromoAguinaldo(editingCompra.value));
+
+function precioPromo(producto) {
+  return esEdicionAguinaldo.value
+    ? Math.min(Number(producto?.precio || 0), PRECIO_PROMO_AGUINALDO)
+    : promoNavidadPrecio(producto);
+}
+
+function detallePromoTexto(compra, detalle) {
+  const volumen = `PV ${money(detalle.pvUnitario)} / QP ${money(detalle.qpUnitario)} / CR ${money(detalle.crUnitario)}`;
+  if (esPromoAguinaldo(compra)) {
+    return `Promo Aguinaldo · Bs. ${money(detalle.precioUnitario)} c/u (solo producto, sin PV, QP ni CR)`;
+  }
+  if (esPromoNavidad(compra)) {
+    return `Promo Navidad · Bs. ${money(detalle.precioUnitario)} c/u · ${volumen}`;
+  }
+  return volumen;
+}
+
+function totalUnidadesCompra(compra) {
+  return (compra?.detalles || []).reduce((sum, detalle) => sum + Number(detalle?.cantidad || 0), 0);
+}
+
+function mostrarMensajeAgua(compra) {
+  return esPromoNavidad(compra) && totalUnidadesCompra(compra) >= 4;
 }
 
 function touchPublicField(field) {
@@ -729,7 +779,7 @@ function openPublicSaleModal() {
 
 function openEditSaleModal(compra) {
   editingCompra.value = compra;
-  ventaPromoMode.value = esPromoAguinaldo(compra);
+  ventaPromoMode.value = esPromoNavidad(compra) || esPromoAguinaldo(compra);
   selectedPersonaId.value = String(compra.persona?.id || "");
   cajaCode.value = compra.codigoPago || generateCajaCode();
   discountAmount.value = Number(compra.descuentoMonto || 0);
@@ -785,7 +835,7 @@ function buildReceiptHtml(compra) {
         <span class="qty">${Number(detalle.cantidad || 0)}</span>
         <div class="product-info">
           <strong>${escapeHtml(detalle.producto?.nombre || "Producto")}</strong>
-          <span>${compra.promocionAguinaldo ? `Promo Aguinaldo · Bs. ${money(detalle.precioUnitario)} c/u (solo producto, sin PV, QP ni CR)` : `PV ${money(detalle.pvUnitario)} / QP ${money(detalle.qpUnitario)} / CR ${money(detalle.crUnitario)}`}</span>
+          <span>${detallePromoTexto(compra, detalle)}</span>
         </div>
         <strong class="amount">Bs. ${money(detalle.subtotal)}</strong>
       </div>
@@ -859,7 +909,9 @@ function buildReceiptHtml(compra) {
       <div class="company-meta">DISTRIBUIDOR: CASA MATRIZ</div>
       <h1>Comprobante de compra</h1>
       <div class="receipt-id">Compra #${escapeHtml(compra.id)} - ${escapeHtml(compra.estadoCompra || "Sin estado")}</div>
-      ${compra.promocionAguinaldo ? '<div class="receipt-id">PROMO AGUINALDO - SOLO PRODUCTO (SIN PV, QP NI CR)</div>' : ""}
+      ${esPromoAguinaldo(compra) ? '<div class="receipt-id">PROMO AGUINALDO - SOLO PRODUCTO (SIN PV, QP NI CR)</div>' : ""}
+      ${esPromoNavidad(compra) ? '<div class="receipt-id">PROMO NAVIDAD - PRECIO UNIFICADO BS. 150</div>' : ""}
+      ${mostrarMensajeAgua(compra) ? `<div class="receipt-id">${MENSAJE_PAQUETE_AGUA}</div>` : ""}
     </section>
 
     <div class="divider"></div>
@@ -947,10 +999,17 @@ async function downloadReceiptPdf(compra) {
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(9);
   doc.text(`Compra #${compra.id} - ${compra.estadoCompra}`, margin + 4, y + 39);
-  if (compra.promocionAguinaldo) {
+  if (esPromoAguinaldo(compra)) {
     doc.setTextColor(126, 34, 206);
     doc.setFontSize(8);
     doc.text("PROMO AGUINALDO - SOLO PRODUCTO (SIN PV, QP NI CR)", margin, y + 48);
+  } else if (esPromoNavidad(compra)) {
+    doc.setTextColor(126, 34, 206);
+    doc.setFontSize(8);
+    doc.text("PROMO NAVIDAD - PRECIO UNIFICADO BS. 150", margin, y + 48);
+    if (mostrarMensajeAgua(compra)) {
+      doc.text(MENSAJE_PAQUETE_AGUA, margin, y + 54);
+    }
   }
 
   doc.setTextColor(74, 65, 53);
@@ -964,7 +1023,7 @@ async function downloadReceiptPdf(compra) {
   doc.setFont("helvetica", "normal");
   doc.text(compra.metodoPago || "Sin metodo", pageWidth - 60, y + 30);
 
-  y += 52;
+  y += esPromoNavidad(compra) && mostrarMensajeAgua(compra) ? 60 : 52;
   doc.setDrawColor(242, 135, 5);
   doc.setLineWidth(1);
   doc.line(margin, y, pageWidth - margin, y);
@@ -1019,7 +1078,7 @@ async function downloadReceiptPdf(compra) {
     const nextY = addPdfText(doc, productName, margin + 3, y + 6, { maxWidth: 80, lineHeight: 4 });
     doc.text(String(detalle.cantidad || 0), 113, y + 6, { align: "right" });
     doc.text(`Bs. ${money(detalle.precioUnitario)}`, 144, y + 6, { align: "right" });
-    if (compra.promocionAguinaldo) {
+    if (esPromoAguinaldo(compra)) {
       doc.text("Solo producto", 151, y + 6);
     } else {
       doc.text(`PV ${money(detalle.pvUnitario)}`, 151, y + 5);
@@ -1138,9 +1197,9 @@ function addProduct(producto) {
     id: producto.id,
     nombre: producto.nombre,
     sku: producto.sku,
-    precio: ventaPromoMode.value ? promoAguinaldoPrecio(producto) : Number(producto.precio || 0),
-    pv: ventaPromoMode.value ? 0 : Number(producto.pv || 0),
-    qp: ventaPromoMode.value ? 0 : Number(producto.qp || 0),
+    precio: ventaPromoMode.value ? precioPromo(producto) : Number(producto.precio || 0),
+    pv: esEdicionAguinaldo.value ? 0 : Number(producto.pv || 0),
+    qp: esEdicionAguinaldo.value ? 0 : Number(producto.qp || 0),
     cr: ventaPromoMode.value ? 0 : Number(producto.cr || 0),
     cantidad: 1
   });
@@ -1337,7 +1396,7 @@ async function saveCajaSale() {
       referenciaPago: `Venta por ventanilla codigo ${cajaCode.value}`,
       descuentoMonto: discountAmountNumber.value,
       descuentoConcepto: discountConcept.value.trim() || null,
-      promocionAguinaldo: ventaPromoMode.value
+      promocionNavidad: ventaPromoMode.value
     };
     const isEditing = Boolean(editingCompra.value?.id);
     let response;
@@ -1432,6 +1491,14 @@ async function updateCompraEstado(compra, estadoCompra) {
         await showSuccess(
           "Compra validada",
           `Compra #${compra.id} de Promo Aguinaldo validada. Solo se entrega el producto.`
+        );
+        await loadVentasPeriodo();
+        return;
+      }
+      if (esPromoNavidad(compra)) {
+        await showSuccess(
+          "Compra validada",
+          `Compra #${compra.id} de Promo Navidad validada. Se acreditaron los PV y QP de los productos.`
         );
         await loadVentasPeriodo();
         return;
@@ -1714,6 +1781,7 @@ onMounted(() => {
                     <strong>#{{ compra.id }}</strong>
                     <small v-if="compra.codigoPago">Caja {{ compra.codigoPago }}</small>
                     <em v-if="esPromoAguinaldo(compra)" class="promo-badge">Promo Aguinaldo</em>
+                    <em v-if="esPromoNavidad(compra)" class="promo-badge">Promo Navidad</em>
                   </td>
                   <td>
                     <strong>{{ fullName(compra.persona) }}</strong>
@@ -2054,7 +2122,7 @@ onMounted(() => {
       </button>
       <button class="floating-sale-button promo" type="button" @click="openPromoSaleModal">
         <BadgePercent :size="20" />
-        <span>Promo Aguinaldo</span>
+        <span>Promo Navidad</span>
       </button>
       <button class="floating-sale-button" type="button" @click="openSaleModal(false)">
         <Plus :size="20" />
@@ -2068,8 +2136,8 @@ onMounted(() => {
           <header>
             <div>
               <span class="vy-eyebrow">Ventanilla</span>
-              <h2>{{ editingCompra ? `Modificar venta #${editingCompra.id}` : (ventaPromoMode ? "Promo Aguinaldo" : "Nueva venta") }}</h2>
-              <p>{{ editingCompra ? "Ajusta productos, cantidades o descuento antes de validar." : (ventaPromoMode ? "Precio unificado de Bs. 120 (los productos de menor precio conservan el suyo). Solo se entrega el producto: sin PV, QP, CR ni recompensas." : "Genera una compra pendiente con pago en caja.") }}</p>
+              <h2>{{ editingCompra ? `Modificar venta #${editingCompra.id}` : (ventaPromoMode ? "Promo Navidad" : "Nueva venta") }}</h2>
+              <p>{{ editingCompra ? "Ajusta productos, cantidades o descuento antes de validar." : (ventaPromoMode ? "Solo productos con precio mayor a Bs. 150 al precio unificado de Bs. 150. Genera PV y QP de los productos (sin CR) y recompensas en efectivo hasta 3 niveles." : "Genera una compra pendiente con pago en caja.") }}</p>
             </div>
             <button type="button" aria-label="Cerrar" @click="closeSaleModal">
               <X :size="18" />
@@ -2079,7 +2147,11 @@ onMounted(() => {
           <section class="sale-modal-body">
             <div v-if="ventaPromoMode && !editingCompra" class="promo-mode-banner">
               <BadgePercent :size="18" />
-              <span>Modo <strong>Promo Aguinaldo</strong>: se listan todos los productos a un precio unificado de <strong>Bs. 120</strong> (los que cuestan menos conservan su precio). Esta venta solo entrega el producto: <strong>no genera PV, QP, CR, PV propio ni recompensas de dinero</strong>.</span>
+              <span>Modo <strong>Promo Navidad</strong>: se listan solo los productos con precio mayor a <strong>Bs. 150</strong> al precio unificado de <strong>Bs. 150</strong>. Esta venta <strong>sí genera PV y QP</strong> de los productos; <strong>no genera CR</strong>. Las recompensas en efectivo llegan <strong>solo hasta 3 niveles</strong>.</span>
+            </div>
+            <div v-if="mostrarMensajeAguaVenta" class="promo-agua-banner">
+              <BadgePercent :size="18" />
+              <span>{{ MENSAJE_PAQUETE_AGUA }}</span>
             </div>
             <div class="sale-card">
               <label class="field">
@@ -2115,10 +2187,10 @@ onMounted(() => {
                     <strong>{{ producto.nombre }}</strong>
                     <small>{{ producto.sku }} - {{ producto.categoria || "Producto" }}</small>
                     <em v-if="isClubRoyaleProduct(producto) && !ventaPromoMode" class="club-royale-badge">Producto Club Royale</em>
-                    <em v-if="ventaPromoMode" class="promo-badge">Promo Aguinaldo</em>
+                    <em v-if="ventaPromoMode" class="promo-badge">{{ esEdicionAguinaldo ? "Promo Aguinaldo" : "Promo Navidad" }}</em>
                     <em v-else-if="producto.promocion" class="promo-badge">Promocion</em>
                   </span>
-                  <b>Bs. {{ money(ventaPromoMode ? promoAguinaldoPrecio(producto) : producto.precio) }}</b>
+                  <b>Bs. {{ money(ventaPromoMode ? precioPromo(producto) : producto.precio) }}</b>
                 </button>
                 <div v-if="!filteredProducts.length" class="product-picker-empty">
                   No hay productos para mostrar.
@@ -2129,9 +2201,9 @@ onMounted(() => {
                 <div v-for="item in ventaItems" :key="item.id" class="sale-item">
                   <div>
                     <strong>{{ item.nombre }}</strong>
-                    <small v-if="ventaPromoMode">Bs. {{ money(item.precio) }} - Solo producto (sin PV, QP ni CR)</small>
+                    <small v-if="esEdicionAguinaldo">Bs. {{ money(item.precio) }} - Solo producto (sin PV, QP ni CR)</small>
                     <small v-else>Bs. {{ money(item.precio) }} - PV {{ money(item.pv) }} - QP {{ money(item.qp) }} - CR {{ money(item.cr) }}</small>
-                    <em v-if="ventaPromoMode" class="promo-badge">Promo Aguinaldo</em>
+                    <em v-if="ventaPromoMode" class="promo-badge">{{ esEdicionAguinaldo ? "Promo Aguinaldo" : "Promo Navidad" }}</em>
                     <em v-else-if="isClubRoyaleProduct(item)" class="club-royale-badge">Producto Club Royale</em>
                   </div>
                   <div class="quantity-stepper">
@@ -2167,7 +2239,7 @@ onMounted(() => {
                 <div>
                   <small>Total a pagar</small>
                   <strong>Bs. {{ money(saleTotal) }}</strong>
-                  <span v-if="ventaPromoMode">Promo Aguinaldo - sin PV, QP ni CR</span>
+                  <span v-if="ventaPromoMode">{{ esEdicionAguinaldo ? "Promo Aguinaldo - sin PV, QP ni CR" : "Promo Navidad - PV y QP incluidos (sin CR)" }}</span>
                   <span v-else>PV {{ money(salePv) }} - QP {{ money(saleQp) }} - CR {{ money(saleCr) }}</span>
                 </div>
                 <button class="vy-btn vy-btn-primary" type="button" :disabled="saving || !!discountError" @click="saveCajaSale">
@@ -2475,6 +2547,7 @@ onMounted(() => {
               <h2>Compra #{{ receiptModalCompra.id }}</h2>
               <p>{{ receiptModalCompra.estadoCompra }} · {{ receiptModalCompra.metodoPago || "Sin metodo" }}</p>
               <em v-if="esPromoAguinaldo(receiptModalCompra)" class="promo-badge">Promo Aguinaldo</em>
+              <em v-if="esPromoNavidad(receiptModalCompra)" class="promo-badge">Promo Navidad</em>
             </div>
             <button type="button" aria-label="Cerrar" @click="closeReceiptModal">
               <X :size="18" />
@@ -2558,6 +2631,7 @@ onMounted(() => {
               <h2>Compra #{{ detalleModalCompra.id }}</h2>
               <p>{{ detalleModalCompra.estadoCompra }} · {{ fullName(detalleModalCompra.persona) }} · {{ formatDateTime(detalleModalCompra.fechaCompra) }}</p>
               <em v-if="esPromoAguinaldo(detalleModalCompra)" class="promo-badge">Promo Aguinaldo</em>
+              <em v-if="esPromoNavidad(detalleModalCompra)" class="promo-badge">Promo Navidad</em>
             </div>
             <button type="button" aria-label="Cerrar" @click="closeDetallesModal">
               <X :size="18" />
@@ -2827,6 +2901,7 @@ onMounted(() => {
 .club-royale-badge { width: fit-content; min-height: 24px; margin-top: 7px; padding: 0 9px; border: 1px solid rgba(22, 101, 52, 0.24); border-radius: 999px; background: rgba(22, 101, 52, 0.1); color: #166534; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-style: normal; font-weight: 950; text-transform: uppercase; white-space: nowrap; }
 .promo-badge { width: fit-content; min-height: 24px; margin-top: 7px; margin-left: 6px; padding: 0 9px; border: 1px solid rgba(126, 34, 206, 0.3); border-radius: 999px; background: rgba(168, 85, 247, 0.12); color: #7e22ce; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-style: normal; font-weight: 950; text-transform: uppercase; white-space: nowrap; }
 .promo-mode-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(126, 34, 206, 0.3); background: rgba(168, 85, 247, 0.1); color: #581c87; font-size: 13px; font-weight: 700; }
+.promo-agua-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(14, 165, 233, 0.35); background: rgba(14, 165, 233, 0.1); color: #075985; font-size: 13px; font-weight: 800; }
 .product-picker-empty { padding: 16px; text-align: center; color: var(--vy-ink-3); font-size: 13px; font-weight: 700; }
 .discount-badge { width: fit-content; min-height: 23px; margin-top: 7px; padding: 0 8px; border-radius: 999px; background: #fff3df; color: var(--vy-orange-deep); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-style: normal; font-weight: 950; text-transform: uppercase; white-space: nowrap; }
 .selected-person { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(63, 143, 92, 0.1); color: var(--vy-success); font-size: 13px; font-weight: 800; }

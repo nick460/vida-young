@@ -60,7 +60,7 @@ public interface CompraService {
             String comprobantePagoUrl,
             String comprobantePagoNombre,
             String comprobantePagoTipo,
-            Boolean promocionAguinaldo
+            Boolean promocionNavidad
     ) {
     }
 }

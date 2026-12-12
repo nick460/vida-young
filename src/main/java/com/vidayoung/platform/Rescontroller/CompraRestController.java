@@ -185,7 +185,7 @@ public class CompraRestController {
                 comprobante == null ? null : comprobante.url(),
                 comprobante == null ? null : comprobante.nombreOriginal(),
                 comprobante == null ? null : comprobante.contentType(),
-                request.getPromocionAguinaldo()
+                request.getPromocionNavidad()
         );
     }
 
@@ -248,7 +248,7 @@ public class CompraRestController {
 
         private String descuentoConcepto;
 
-        private Boolean promocionAguinaldo;
+        private Boolean promocionNavidad;
     }
 
     @Getter

@@ -49,8 +49,13 @@ import org.springframework.stereotype.Service;
 public class CompraServiceImpl implements CompraService {
     private static final String REFERENCIA_COMPRA_RED = "COMPRA_RED";
     private static final int NIVELES_ALCANCE_RED = 9;
-    /** Precio unificado de la Promo Aguinaldo (los productos de menor precio conservan el suyo). */
+    /** Tope de recompensas en efectivo en Promo Navidad (las compras normales llegan a 10). */
+    private static final int NIVELES_MAX_BENEFICIO_NAVIDAD = 3;
+    /** Promo antigua: solo compras historicas, mantenidas por compatibilidad. */
     private static final BigDecimal PRECIO_PROMO_AGUINALDO = new BigDecimal("120.00");
+    /** Precio unificado de la Promo Navidad para productos con precio mayor a Bs. 150. */
+    private static final BigDecimal PRECIO_PROMO_NAVIDAD = new BigDecimal("150.00");
+    private static final BigDecimal PRECIO_MINIMO_PROMO_NAVIDAD = new BigDecimal("150.00");
 
     private static final Set<String> ESTADOS_COMPRA_VALIDOS = Set.of(
             Compra.ESTADO_COMPRA_PENDIENTE,
@@ -98,7 +103,7 @@ public class CompraServiceImpl implements CompraService {
                 .referenciaPago(normalizarTexto(pago == null ? null : pago.referenciaPago()))
                 .descuentoMonto(BigDecimal.ZERO)
                 .descuentoConcepto(normalizarTexto(pago == null ? null : pago.descuentoConcepto()))
-                .promocionAguinaldo(Boolean.TRUE.equals(pago == null ? null : pago.promocionAguinaldo()))
+                .promocionNavidad(Boolean.TRUE.equals(pago == null ? null : pago.promocionNavidad()))
                 .comprobantePagoUrl(normalizarTexto(pago == null ? null : pago.comprobantePagoUrl()))
                 .comprobantePagoNombre(normalizarTexto(pago == null ? null : pago.comprobantePagoNombre()))
                 .comprobantePagoTipo(normalizarTexto(pago == null ? null : pago.comprobantePagoTipo()))
@@ -143,8 +148,8 @@ public class CompraServiceImpl implements CompraService {
         compra.setCuentaPago(normalizarTexto(pago == null ? null : pago.cuentaPago()));
         compra.setCodigoPago(normalizarTexto(pago == null ? null : pago.codigoPago()));
         compra.setReferenciaPago(normalizarTexto(pago == null ? null : pago.referenciaPago()));
-        if (pago != null && pago.promocionAguinaldo() != null) {
-            compra.setPromocionAguinaldo(pago.promocionAguinaldo());
+        if (pago != null && pago.promocionNavidad() != null) {
+            compra.setPromocionNavidad(pago.promocionNavidad());
         }
         compra.getDetalles().clear();
         recalcularCompra(compra, items, pago);
@@ -628,9 +633,10 @@ public class CompraServiceImpl implements CompraService {
                 .comprobantePagoTipo(vieja.getComprobantePagoTipo())
                 .descuentoMonto(BigDecimal.ZERO)
                 .descuentoConcepto(null)
-                .promocionAguinaldo(pago != null && pago.promocionAguinaldo() != null
-                        ? pago.promocionAguinaldo()
-                        : Boolean.TRUE.equals(vieja.getPromocionAguinaldo()))
+                .promocionAguinaldo(Boolean.TRUE.equals(vieja.getPromocionAguinaldo()))
+                .promocionNavidad(pago != null && pago.promocionNavidad() != null
+                        ? pago.promocionNavidad()
+                        : Boolean.TRUE.equals(vieja.getPromocionNavidad()))
                 .subtotal(BigDecimal.ZERO)
                 .totalPv(BigDecimal.ZERO)
                 .totalQp(BigDecimal.ZERO)
@@ -696,6 +702,8 @@ public class CompraServiceImpl implements CompraService {
         BigDecimal totalQp = BigDecimal.ZERO;
         BigDecimal totalCr = BigDecimal.ZERO;
         boolean promoAguinaldo = Boolean.TRUE.equals(compra.getPromocionAguinaldo());
+        boolean promoNavidad = Boolean.TRUE.equals(compra.getPromocionNavidad()) && !promoAguinaldo;
+        boolean esPromo = promoAguinaldo || promoNavidad;
 
         for (ItemCompraRequest item : items) {
             int cantidad = item.cantidad() == null ? 0 : item.cantidad();
@@ -712,11 +720,18 @@ public class CompraServiceImpl implements CompraService {
             BigDecimal qp = zeroIfNull(producto.getQp());
             BigDecimal cr = zeroIfNull(producto.getCr());
             if (promoAguinaldo) {
-                // Promo Aguinaldo: precio unificado (los productos mas economicos conservan su precio)
-                // y sin PV, QP ni CR: solo se entrega el producto.
+                // Compra historica de Promo Aguinaldo: conserva precio 120 y sin PV/QP/CR.
                 precio = precio.min(PRECIO_PROMO_AGUINALDO);
                 pv = BigDecimal.ZERO;
                 qp = BigDecimal.ZERO;
+                cr = BigDecimal.ZERO;
+            } else if (promoNavidad) {
+                // Promo Navidad: solo aplica a productos con precio mayor a Bs. 150 y se venden
+                // al precio unificado de Bs. 150. Genera PV y QP reales del producto, sin CR.
+                if (precio.compareTo(PRECIO_MINIMO_PROMO_NAVIDAD) <= 0) {
+                    throw new IllegalArgumentException("La Promo Navidad solo aplica a productos con precio mayor a Bs. 150.");
+                }
+                precio = PRECIO_PROMO_NAVIDAD;
                 cr = BigDecimal.ZERO;
             }
             BigDecimal detalleSubtotal = precio.multiply(BigDecimal.valueOf(cantidad));
@@ -738,7 +753,7 @@ public class CompraServiceImpl implements CompraService {
             totalCr = totalCr.add(cr.multiply(BigDecimal.valueOf(cantidad)));
         }
 
-        BigDecimal descuentoMonto = promoAguinaldo
+        BigDecimal descuentoMonto = esPromo
                 ? BigDecimal.ZERO
                 : zeroIfNull(pago == null ? null : pago.descuentoMonto());
         if (descuentoMonto.compareTo(BigDecimal.ZERO) < 0) {
@@ -747,7 +762,7 @@ public class CompraServiceImpl implements CompraService {
         if (descuentoMonto.compareTo(subtotal) > 0) {
             throw new IllegalArgumentException("El descuento no puede ser mayor al total de la venta.");
         }
-        String descuentoConcepto = promoAguinaldo
+        String descuentoConcepto = esPromo
                 ? null
                 : normalizarTexto(pago == null ? null : pago.descuentoConcepto());
         if (descuentoMonto.compareTo(BigDecimal.ZERO) > 0 && descuentoConcepto == null) {
@@ -764,8 +779,7 @@ public class CompraServiceImpl implements CompraService {
 
     private void procesarCompraValidada(Compra compra) {
         if (Boolean.TRUE.equals(compra.getPromocionAguinaldo())) {
-            // Promo Aguinaldo: se entrega unicamente el producto. No genera PV, QP, CR,
-            // PV propio, volumen de red ni recompensas de dinero para el comprador ni sus uplines.
+            // Promo Aguinaldo historica: solo se entrega el producto, sin volumenes.
             carteraEmpresaService.registrarIngreso(
                     "VENTA_INTERNA",
                     compra.getId(),
@@ -783,6 +797,8 @@ public class CompraServiceImpl implements CompraService {
             return;
         }
 
+        boolean promoNavidad = Boolean.TRUE.equals(compra.getPromocionNavidad());
+
         int totalProductos = compra.getDetalles().stream()
                 .map(CompraDetalle::getCantidad)
                 .filter(value -> value != null)
@@ -792,7 +808,9 @@ public class CompraServiceImpl implements CompraService {
                 "VENTA_INTERNA",
                 compra.getId(),
                 zeroIfNull(compra.getSubtotal()),
-                "Ingreso por venta interna #" + compra.getId()
+                promoNavidad
+                        ? "Ingreso por Promo Navidad #" + compra.getId()
+                        : "Ingreso por venta interna #" + compra.getId()
         );
         Billetera billeteraComprador = acreditarVolumenComprador(compra.getPersona(), compra, zeroIfNull(compra.getTotalPv()), zeroIfNull(compra.getTotalQp()), zeroIfNull(compra.getTotalCr()));
         // La membresia se activa unicamente con el PV de compras propias
@@ -808,7 +826,9 @@ public class CompraServiceImpl implements CompraService {
                 compra.getPersona().getId(),
                 Notificacion.TIPO_COMPRA,
                 "Compra validada",
-                "Tu compra #" + compra.getId() + " fue validada y tus volumenes fueron acreditados.",
+                promoNavidad
+                        ? "Tu compra #" + compra.getId() + " de Promo Navidad fue validada. Se acreditaron los PV y QP de los productos."
+                        : "Tu compra #" + compra.getId() + " fue validada y tus volumenes fueron acreditados.",
                 "shop"
         );
 
@@ -999,14 +1019,18 @@ public class CompraServiceImpl implements CompraService {
     }
 
     private void generarBeneficiosActivacion(Compra compra, int totalProductos, boolean notificar) {
-        // El beneficio de dinero se genera SIEMPRE hasta 10 niveles hacia arriba,
-        // aunque el beneficiario no cobre todavia: queda registrado para el pago
-        // retroactivo cuando active membresia o suba de plan/rango.
+        // El beneficio de dinero se genera hasta 10 niveles hacia arriba en compras normales;
+        // en Promo Navidad el tope es 3 niveles. Aunque el beneficiario no cobre todavia,
+        // queda registrado para el pago retroactivo cuando active membresia o suba de plan/rango.
         // Bono por rango con niveles extra: alcanceEfectivo = plan.nivelesAlcance + rango.nivelesExtra.
         // Ej. alcance base 5 + rango +1 extra con Bs 2.5 x producto: si la compra cae en el
         // nivel 6 de ese beneficiario (nivel validado dentro de su alcance extendido),
         // cobra cantidadProductos x 2.5. El monto del nivel extra sale de rangos_niveles
         // (numeroNivelExtra = nivel - base del plan).
+        int nivelesMax = Boolean.TRUE.equals(compra.getPromocionNavidad())
+                && !Boolean.TRUE.equals(compra.getPromocionAguinaldo())
+                ? NIVELES_MAX_BENEFICIO_NAVIDAD
+                : BilleteraService.NIVELES_TOTALES;
         Persona beneficiario = referidoDao.findByPersonaId(compra.getPersona().getId())
                 .filter(referido -> Auditoria.ESTADO_ACTIVO.equals(referido.getEstado()))
                 .map(Referido::getPatrocinador)
@@ -1016,11 +1040,11 @@ public class CompraServiceImpl implements CompraService {
         int beneficiariosPagados = 0;
         BigDecimal montoTotalPagado = BigDecimal.ZERO;
 
-        log.info("[BENEFICIO_COMPRA] Inicio compraId={} compradorId={} cantidadProductos={} primerBeneficiarioId={}",
+        log.info("[BENEFICIO_COMPRA] Inicio compraId={} compradorId={} cantidadProductos={} primerBeneficiarioId={} nivelesMax={}",
                 compra.getId(), compra.getPersona().getId(), totalProductos,
-                beneficiario == null ? null : beneficiario.getId());
+                beneficiario == null ? null : beneficiario.getId(), nivelesMax);
 
-        while (beneficiario != null && nivel <= BilleteraService.NIVELES_TOTALES) {
+        while (beneficiario != null && nivel <= nivelesMax) {
             Billetera billetera = billeteraService.asegurarBilletera(beneficiario);
             Optional<Referido> beneficiarioReferido = referidoDao.findByPersonaId(beneficiario.getId())
                     .filter(referido -> Auditoria.ESTADO_ACTIVO.equals(referido.getEstado()));

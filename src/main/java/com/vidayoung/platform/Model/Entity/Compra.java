@@ -69,9 +69,14 @@ public class Compra extends Auditoria {
     @Column(name = "descuento_concepto", length = 180)
     private String descuentoConcepto;
 
+    /** Promo antigua: compras historicas, se conservan sin PV/QP/CR. */
     @Column(name = "promocion_aguinaldo", nullable = false)
     @Builder.Default
     private Boolean promocionAguinaldo = Boolean.FALSE;
+
+    @Column(name = "promocion_navidad", nullable = false)
+    @Builder.Default
+    private Boolean promocionNavidad = Boolean.FALSE;
 
     @Column(name = "total_pv", nullable = false, precision = 12, scale = 2)
     @Builder.Default

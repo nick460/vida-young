@@ -154,11 +154,14 @@ Estados: `PENDIENTE → VALIDADA/CONFIRMADA (procesan) | RECHAZADA | ANULADA`. `
 5. `POST /{compraId}/anular?motivo` → `anularCompra()`: solo `VALIDADA`. `revertirMovimientosCompra()` (resta saldos, si `saldo<0` error "ya fue utilizado", crea movimiento `ANULACION_COMPRA` negativo, marca `ELIMINADO`) + `revertirBeneficiosCompra()` + `cartera.registrarEgreso(ANULACION_COMPRA)` + marca `ANULADA`.
 6. Admin: `PUT /{compraId}/admin-reconstruir` → `reconstruirCompraAdmin()`: anula lógicamente la vieja (conserva fecha/periodo/validación), crea nueva `PENDIENTE`, recalcula y si era procesada la re-valida/reprocesa. `GET /{compraId}/beneficios`, `GET /{compraId}/movimientos` (une `COMPRA + COMPRA_RED + BENEFICIO/AJUSTE/ANULACION + CARTERA`).
 
-**Promo Aguinaldo (`compras.promocion_aguinaldo=true`)** — venta especial desde `/ventanilla`:
-- En el modal "Promo Aguinaldo" se listan **todos** los productos con precio unificado de **Bs. 120**; los productos con precio menor conservan su precio (`precio = min(precio, 120)`).
-- `recalcularCompra()` fuerza `pv=qp=cr=0` y descuento 0: **solo se entrega el producto**.
-- `procesarCompraValidada()` registra únicamente el ingreso en cartera de empresa (`VENTA_INTERNA`, concepto "Ingreso por Promo Aguinaldo"). **No** acredita `saldoPv/PvPropio/Qp/Cr`, no activa membresía, no sube volumen de red (9 niveles) y no genera `BeneficioActivacionCompra` ni pago retroactivo de uplines.
-- `reiniciarRecompensasCompra()` ignora estas compras (no hay nada que regenerar). Al anular se revierte solo el ingreso de cartera.
+**Promo Aguinaldo histórica (`compras.promocion_aguinaldo=true`)** — ya no se permiten ventas nuevas; solo se conservan las compras anteriores. Mantiene precio `min(precio, 120)`, `pv=qp=cr=0`, ingreso a cartera como "Ingreso por Promo Aguinaldo" y sin volumen de red ni beneficios. La reconstrucción/admin y la edición respetan este flag.
+
+**Promo Navidad (`compras.promocion_navidad=true`)** — venta especial desde `/ventanilla`:
+- En el modal "Promo Navidad" se listan **solo los productos con precio mayor a Bs. 150**, al precio unificado de **Bs. 150**.
+- `recalcularCompra()` usa el `pv` y `qp` reales del producto, fuerza `cr=0` y descuento 0.
+- Si la venta tiene **4 unidades o más**, se muestra el aviso "corresponde 1 paquete de agua vida young por favor" en el modal, en el comprobante HTML y en el PDF (no bloquea la venta).
+- `procesarCompraValidada()` se comporta como una venta normal: registra el ingreso en cartera (`VENTA_INTERNA`, concepto "Ingreso por Promo Navidad"), acredita PV/QP al comprador, activa membresía por PV propio, sube el volumen a la red (9 niveles) y genera `BeneficioActivacionCompra` con pago retroactivo de uplines. El CR se mantiene en 0.
+- **Tope de recompensas en efectivo: 3 niveles** (`NIVELES_MAX_BENEFICIO_NAVIDAD=3`). `generarBeneficiosActivacion()` evalúa solo los primeros 3 uplines aunque el plan o el rango del beneficiario tengan más alcance. Las compras normales siguen generando beneficios hasta 10 niveles (`BilleteraService.NIVELES_TOTALES`).
 
 ### 4.4 Beneficios por Activación — el pago por compras de la red (`CompraServiceImpl.java`, `BilleteraServiceImpl.java`)
 Constante: `BilleteraService.NIVELES_TOTALES=10`.

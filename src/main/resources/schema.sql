@@ -813,6 +813,7 @@ CREATE TABLE IF NOT EXISTS compras (
     descuento_monto NUMERIC(12, 2) NOT NULL DEFAULT 0,
     descuento_concepto VARCHAR(180),
     promocion_aguinaldo BOOLEAN NOT NULL DEFAULT FALSE,
+    promocion_navidad BOOLEAN NOT NULL DEFAULT FALSE,
     total_pv NUMERIC(12, 2) NOT NULL DEFAULT 0,
     total_qp NUMERIC(12, 2) NOT NULL DEFAULT 0,
     total_cr NUMERIC(12, 2) NOT NULL DEFAULT 0,
@@ -855,8 +856,30 @@ ALTER TABLE compras
     ADD COLUMN IF NOT EXISTS descuento_monto NUMERIC(12, 2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS descuento_concepto VARCHAR(180),
     ADD COLUMN IF NOT EXISTS promocion_aguinaldo BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS promocion_navidad BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS total_cr NUMERIC(12, 2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS periodo_id BIGINT REFERENCES periodos_gestion(id);
+
+-- Migracion unica: si la promo antigua llego a renombrarse a promocion_navidad,
+-- devuelve esas compras historicas a promocion_aguinaldo. Solo corre una vez.
+CREATE TABLE IF NOT EXISTS schema_migrations (nombre VARCHAR(80) PRIMARY KEY);
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE nombre = 'promo_navidad_split')
+       AND EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'compras' AND column_name = 'promocion_aguinaldo'
+       ) THEN
+        UPDATE compras
+           SET promocion_aguinaldo = TRUE
+         WHERE COALESCE(promocion_navidad, FALSE) = TRUE
+           AND COALESCE(promocion_aguinaldo, FALSE) = FALSE;
+        UPDATE compras
+           SET promocion_navidad = FALSE
+         WHERE COALESCE(promocion_aguinaldo, FALSE) = TRUE;
+        INSERT INTO schema_migrations (nombre) VALUES ('promo_navidad_split');
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS compras_detalles (
     id BIGSERIAL PRIMARY KEY,
