@@ -862,24 +862,26 @@ ALTER TABLE compras
 
 -- Migracion unica: si la promo antigua llego a renombrarse a promocion_navidad,
 -- devuelve esas compras historicas a promocion_aguinaldo. Solo corre una vez.
+-- Se escribe como una sola sentencia (sin bloques PL/pgSQL) porque Spring separa
+-- el script por ";" y no soporta puntos y coma dentro de esos bloques.
 CREATE TABLE IF NOT EXISTS schema_migrations (nombre VARCHAR(80) PRIMARY KEY);
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE nombre = 'promo_navidad_split')
-       AND EXISTS (
-           SELECT 1 FROM information_schema.columns
-           WHERE table_name = 'compras' AND column_name = 'promocion_aguinaldo'
-       ) THEN
-        UPDATE compras
-           SET promocion_aguinaldo = TRUE
-         WHERE COALESCE(promocion_navidad, FALSE) = TRUE
-           AND COALESCE(promocion_aguinaldo, FALSE) = FALSE;
-        UPDATE compras
-           SET promocion_navidad = FALSE
-         WHERE COALESCE(promocion_aguinaldo, FALSE) = TRUE;
-        INSERT INTO schema_migrations (nombre) VALUES ('promo_navidad_split');
-    END IF;
-END $$;
+WITH marca AS (
+    INSERT INTO schema_migrations (nombre)
+    SELECT 'promo_navidad_split'
+    WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE nombre = 'promo_navidad_split')
+    RETURNING nombre
+),
+historicas AS (
+    UPDATE compras
+       SET promocion_aguinaldo = TRUE
+     WHERE COALESCE(promocion_navidad, FALSE) = TRUE
+       AND COALESCE(promocion_aguinaldo, FALSE) = FALSE
+       AND EXISTS (SELECT 1 FROM marca)
+    RETURNING id
+)
+UPDATE compras
+   SET promocion_navidad = FALSE
+ WHERE id IN (SELECT id FROM historicas);
 
 CREATE TABLE IF NOT EXISTS compras_detalles (
     id BIGSERIAL PRIMARY KEY,
